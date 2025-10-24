@@ -1,0 +1,167 @@
+//@version=6
+indicator("OBV-MACD Pressure Analyzer (OMPA)", shorttitle="OMPA", overlay=false)
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 📊 PARAMÈTRES PERSONNALISABLES
+// ═══════════════════════════════════════════════════════════════════════════════════════
+
+// Paramètres MACD
+FastLength = input.int(12, title="MACD Fast Length", minval=1, maxval=50, group="📈 MACD Settings")
+SlowLength = input.int(26, title="MACD Slow Length", minval=1, maxval=100, group="📈 MACD Settings")
+SignalLength = input.int(9, title="MACD Signal Length", minval=1, maxval=50, group="📈 MACD Settings")
+
+// Paramètres OBV
+OBVSmooth = input.int(20, title="OBV Smoothing Period", minval=1, maxval=100, group="📊 OBV Settings")
+NormLength = input.int(100, title="Normalization Period", minval=20, maxval=500, group="📊 OBV Settings")
+
+// Seuils de pression
+SeuilAcheteur = input.float(0.5, title="Buyer Pressure Threshold", minval=0.1, maxval=2.0, step=0.1, group="⚖️ Pressure Thresholds")
+SeuilVendeur = input.float(-0.5, title="Seller Pressure Threshold", minval=-2.0, maxval=-0.1, step=0.1, group="⚖️ Pressure Thresholds")
+
+// Paramètres visuels
+ShowNeutralZone = input.bool(true, title="Show Neutral Zone", group="🎨 Visual Settings")
+ShowAlerts = input.bool(true, title="Enable Alerts", group="🔔 Alert Settings")
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 🧮 CALCULS TECHNIQUES
+// ═══════════════════════════════════════════════════════════════════════════════════════
+
+// Calcul MACD
+ema_fast = ta.ema(close, FastLength)
+ema_slow = ta.ema(close, SlowLength)
+MACD_line = ema_fast - ema_slow
+Signal_line = ta.ema(MACD_line, SignalLength)
+Hist = MACD_line - Signal_line
+
+// Normalisation du MACD sur la période définie
+MACD_highest = ta.highest(MACD_line, NormLength)
+MACD_lowest = ta.lowest(MACD_line, NormLength)
+MACD_norm = (MACD_line - MACD_lowest) / (MACD_highest - MACD_lowest) * 2 - 1
+
+// Calcul OBV
+price_change = ta.change(close)
+volume_direction = math.sign(price_change)
+OBV = ta.cum(volume_direction * volume)
+
+// Lissage de l'OBV
+OBV_smooth = ta.sma(OBV, OBVSmooth)
+
+// Normalisation de l'OBV sur la période définie
+OBV_highest = ta.highest(OBV_smooth, NormLength)
+OBV_lowest = ta.lowest(OBV_smooth, NormLength)
+OBV_norm = (OBV_smooth - OBV_lowest) / (OBV_highest - OBV_lowest) * 2 - 1
+
+// Calcul de la pression combinée
+Pressure = MACD_norm - OBV_norm
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 🎨 DÉFINITION DES COULEURS
+// ═══════════════════════════════════════════════════════════════════════════════════════
+
+// Palette douce selon les spécifications
+color_green = color.new(#00FF78, 30)        // Vert = rgba(0,255,120,70)
+color_red = color.new(#FF5050, 30)          // Rouge = rgba(255,80,80,70)
+color_neutral = color.new(#B4B4B4, 60)      // Gris neutre = rgba(180,180,180,40)
+color_macd = color.new(#2196F3, 0)          // Bleu pour MACD
+color_obv = color.new(#FF9800, 0)           // Orange pour OBV
+
+// Couleur dynamique pour l'histogramme de pression
+pressure_color = Pressure > SeuilAcheteur ? color_green : 
+                 Pressure < SeuilVendeur ? color_red : 
+                 color_neutral
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 📊 AFFICHAGE GRAPHIQUE
+// ═══════════════════════════════════════════════════════════════════════════════════════
+
+// Zone neutre grisée entre -0.2 et 0.2
+if ShowNeutralZone
+    neutral_upper = hline(0.2, "Neutral Upper", color=color.new(color.gray, 80), linestyle=hline.style_dashed)
+    neutral_lower = hline(-0.2, "Neutral Lower", color=color.new(color.gray, 80), linestyle=hline.style_dashed)
+    fill(neutral_upper, neutral_lower, color=color_neutral, title="Neutral Zone")
+
+// Ligne de référence à zéro
+hline(0, "Zero Line", color=color.new(color.white, 50), linestyle=hline.style_solid, linewidth=1)
+
+// Seuils de pression
+hline(SeuilAcheteur, "Buyer Threshold", color=color.new(color_green, 50), linestyle=hline.style_dotted)
+hline(SeuilVendeur, "Seller Threshold", color=color.new(color_red, 50), linestyle=hline.style_dotted)
+
+// Histogramme de pression (élément principal)
+plot(Pressure, title="Pressure Histogram", style=plot.style_columns, color=pressure_color, linewidth=3)
+
+// Courbe MACD normalisée (bleue)
+plot(MACD_norm, title="MACD Normalized", color=color_macd, linewidth=2)
+
+// Courbe OBV normalisée (orange)
+plot(OBV_norm, title="OBV Normalized", color=color_obv, linewidth=2)
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 🔔 SYSTÈME D'ALERTES
+// ═══════════════════════════════════════════════════════════════════════════════════════
+
+// Conditions d'alerte
+buyer_pressure_alert = Pressure > SeuilAcheteur and Pressure[1] <= SeuilAcheteur
+seller_pressure_alert = Pressure < SeuilVendeur and Pressure[1] >= SeuilVendeur
+
+// Alertes conditionnelles
+if ShowAlerts and buyer_pressure_alert
+    alert("Pression acheteuse forte détectée 📈", alert.freq_once_per_bar)
+
+if ShowAlerts and seller_pressure_alert
+    alert("Pression vendeuse forte détectée 📉", alert.freq_once_per_bar)
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 📋 TABLEAU D'INFORMATIONS
+// ═══════════════════════════════════════════════════════════════════════════════════════
+
+// Création d'un tableau informatif dans le coin supérieur droit
+if barstate.islast
+    var table info_table = table.new(position.top_right, 2, 6, bgcolor=color.new(color.black, 85), border_width=1)
+    
+    // En-têtes
+    table.cell(info_table, 0, 0, "Indicator", text_color=color.white, text_size=size.small, bgcolor=color.new(color.blue, 70))
+    table.cell(info_table, 1, 0, "Value", text_color=color.white, text_size=size.small, bgcolor=color.new(color.blue, 70))
+    
+    // Valeurs actuelles
+    table.cell(info_table, 0, 1, "Pressure", text_color=color.white, text_size=size.small)
+    table.cell(info_table, 1, 1, str.tostring(math.round(Pressure, 3)), text_color=pressure_color, text_size=size.small)
+    
+    table.cell(info_table, 0, 2, "MACD Norm", text_color=color.white, text_size=size.small)
+    table.cell(info_table, 1, 2, str.tostring(math.round(MACD_norm, 3)), text_color=color_macd, text_size=size.small)
+    
+    table.cell(info_table, 0, 3, "OBV Norm", text_color=color.white, text_size=size.small)
+    table.cell(info_table, 1, 3, str.tostring(math.round(OBV_norm, 3)), text_color=color_obv, text_size=size.small)
+    
+    // Status de la pression
+    pressure_status = Pressure > SeuilAcheteur ? "🟢 BUYERS" : 
+                      Pressure < SeuilVendeur ? "🔴 SELLERS" : 
+                      "⚪ NEUTRAL"
+    
+    table.cell(info_table, 0, 4, "Status", text_color=color.white, text_size=size.small)
+    table.cell(info_table, 1, 4, pressure_status, text_color=color.white, text_size=size.small)
+    
+    // Synchronisation
+    sync_status = math.abs(Pressure) < 0.2 ? "🔄 SYNC" : "⚠️ DIVERGENCE"
+    table.cell(info_table, 0, 5, "Sync", text_color=color.white, text_size=size.small)
+    table.cell(info_table, 1, 5, sync_status, text_color=color.yellow, text_size=size.small)
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 📝 DESCRIPTION ET MÉTADONNÉES
+// ═══════════════════════════════════════════════════════════════════════════════════════
+
+// Description intégrée pour l'utilisateur
+plotchar(false, title="═══════════════════════════════════════", char="")
+plotchar(false, title="📊 OBV-MACD PRESSURE ANALYZER (OMPA)", char="")
+plotchar(false, title="═══════════════════════════════════════", char="")
+plotchar(false, title="🎯 Analyse la synchronisation entre:", char="")
+plotchar(false, title="   • Momentum du prix (MACD)", char="")
+plotchar(false, title="   • Pression du volume (OBV)", char="")
+plotchar(false, title="", char="")
+plotchar(false, title="🟢 Pressure > 0.5 → Domination acheteuse", char="")
+plotchar(false, title="🔴 Pressure < -0.5 → Domination vendeuse", char="")
+plotchar(false, title="⚪ Pressure [-0.2, 0.2] → Zone neutre", char="")
+plotchar(false, title="", char="")
+plotchar(false, title="🔄 Alignement → Tendance solide", char="")
+plotchar(false, title="⚠️ Divergence → Affaiblissement potentiel", char="")
+plotchar(false, title="═══════════════════════════════════════", char="")
