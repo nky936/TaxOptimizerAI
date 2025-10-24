@@ -1,0 +1,125 @@
+//@version=6
+indicator("OBV-MACD Pressure Analyzer (OMPA)", shorttitle="OMPA", overlay=false)
+
+// ⚙️ PARAMÈTRES PERSONNALISABLES
+// MACD Parameters
+fastLength = input.int(12, title="Fast Length", minval=1, group="MACD Settings")
+slowLength = input.int(26, title="Slow Length", minval=1, group="MACD Settings")
+signalLength = input.int(9, title="Signal Length", minval=1, group="MACD Settings")
+
+// OBV Parameters
+obvSmooth = input.int(20, title="OBV Smoothing", minval=1, group="OBV Settings")
+normLength = input.int(100, title="Normalization Length", minval=10, group="OBV Settings")
+
+// Pressure Thresholds
+seuilAcheteur = input.float(0.5, title="Buyer Threshold", minval=0.1, maxval=2.0, step=0.1, group="Pressure Settings")
+seuilVendeur = input.float(-0.5, title="Seller Threshold", maxval=-0.1, minval=-2.0, step=0.1, group="Pressure Settings")
+
+// 🧮 CALCULS MACD
+// Calcul des EMA pour MACD
+emaFast = ta.ema(close, fastLength)
+emaSlow = ta.ema(close, slowLength)
+
+// Lignes MACD
+macdLine = emaFast - emaSlow
+signalLine = ta.ema(macdLine, signalLength)
+macdHist = macdLine - signalLine
+
+// 🧮 CALCULS OBV
+// On-Balance Volume
+obv = ta.cum(math.sign(ta.change(close)) * volume)
+obvSmooth = ta.sma(obv, obvSmooth)
+
+// Normalisation de l'OBV sur les 100 dernières barres
+obvMin = ta.lowest(obvSmooth, normLength)
+obvMax = ta.highest(obvSmooth, normLength)
+obvRange = obvMax - obvMin
+obvNorm = obvRange != 0 ? (obvSmooth - obvMin) / obvRange * 2 - 1 : 0
+
+// Normalisation du MACD pour comparaison
+macdMin = ta.lowest(macdLine, normLength)
+macdMax = ta.highest(macdLine, normLength)
+macdRange = macdMax - macdMin
+macdNorm = macdRange != 0 ? (macdLine - macdMin) / macdRange * 2 - 1 : 0
+
+// 🎯 CALCUL DE LA PRESSION COMBINÉE
+pressure = macdNorm - obvNorm
+
+// 🎨 COULEURS ET STYLES
+colorGreen = color.new(color.rgb(0, 255, 120), 30)
+colorRed = color.new(color.rgb(255, 80, 80), 30)
+colorNeutral = color.new(color.rgb(180, 180, 180), 60)
+colorBlue = color.new(color.blue, 0)
+colorOrange = color.new(color.orange, 0)
+
+// 📊 AFFICHAGE VISUEL
+// Histogramme de pression
+histColor = pressure > 0 ? colorGreen : pressure < 0 ? colorRed : colorNeutral
+plot(pressure, title="Pressure", color=histColor, style=plot.style_histogram, linewidth=2)
+
+// Courbe MACD normalisée
+plot(macdNorm, title="MACD Normalized", color=colorBlue, linewidth=2)
+
+// Courbe OBV normalisée
+plot(obvNorm, title="OBV Normalized", color=colorOrange, linewidth=2)
+
+// Zone neutre
+hline(0.2, "Neutral Zone Top", color=color.gray, linestyle=hline.style_dashed, linewidth=1)
+hline(-0.2, "Neutral Zone Bottom", color=color.gray, linestyle=hline.style_dashed, linewidth=1)
+hline(0, "Zero Line", color=color.white, linestyle=hline.style_solid, linewidth=2)
+
+// Zone de pression forte
+hline(seuilAcheteur, "Buyer Threshold", color=color.green, linestyle=hline.style_dotted, linewidth=1)
+hline(seuilVendeur, "Seller Threshold", color=color.red, linestyle=hline.style_dotted, linewidth=1)
+
+// Remplissage de la zone neutre
+fill(hline(0.2), hline(-0.2), color=color.new(color.gray, 90), title="Neutral Zone Fill")
+
+// 🚨 SYSTÈME D'ALERTES
+// Alerte pression acheteuse forte
+if pressure > seuilAcheteur
+    alert("Pression acheteuse forte détectée 📈\nPressure: " + str.tostring(pressure, "#.##"), alert.freq_once_per_bar)
+
+// Alerte pression vendeuse forte
+if pressure < seuilVendeur
+    alert("Pression vendeuse forte détectée 📉\nPressure: " + str.tostring(pressure, "#.##"), alert.freq_once_per_bar)
+
+// 📈 INFORMATIONS SUPPLÉMENTAIRES
+// Tableau d'informations
+var table infoTable = table.new(position.top_right, 2, 6, bgcolor=color.new(color.white, 80), border_width=1)
+
+if barstate.islast
+    table.cell(infoTable, 0, 0, "Pressure", text_color=color.black, text_size=size.small)
+    table.cell(infoTable, 1, 0, str.tostring(pressure, "#.##"), text_color=pressure > 0 ? color.green : color.red, text_size=size.small)
+    
+    table.cell(infoTable, 0, 1, "MACD Norm", text_color=color.black, text_size=size.small)
+    table.cell(infoTable, 1, 1, str.tostring(macdNorm, "#.##"), text_color=color.blue, text_size=size.small)
+    
+    table.cell(infoTable, 0, 2, "OBV Norm", text_color=color.black, text_size=size.small)
+    table.cell(infoTable, 1, 2, str.tostring(obvNorm, "#.##"), text_color=color.orange, text_size=size.small)
+    
+    table.cell(infoTable, 0, 3, "Status", text_color=color.black, text_size=size.small)
+    status = pressure > seuilAcheteur ? "Strong Buy" : pressure < seuilVendeur ? "Strong Sell" : "Neutral"
+    statusColor = pressure > seuilAcheteur ? color.green : pressure < seuilVendeur ? color.red : color.gray
+    table.cell(infoTable, 1, 3, status, text_color=statusColor, text_size=size.small)
+    
+    table.cell(infoTable, 0, 4, "Alignment", text_color=color.black, text_size=size.small)
+    alignment = math.abs(macdNorm - obvNorm) < 0.3 ? "Aligned" : "Diverging"
+    alignmentColor = math.abs(macdNorm - obvNorm) < 0.3 ? color.green : color.orange
+    table.cell(infoTable, 1, 4, alignment, text_color=alignmentColor, text_size=size.small)
+    
+    table.cell(infoTable, 0, 5, "Volume Trend", text_color=color.black, text_size=size.small)
+    volumeTrend = obvNorm > 0 ? "Increasing" : "Decreasing"
+    volumeTrendColor = obvNorm > 0 ? color.green : color.red
+    table.cell(infoTable, 1, 5, volumeTrend, text_color=volumeTrendColor, text_size=size.small)
+
+// 🎯 DESCRIPTION DE L'INDICATEUR
+// Cet indicateur analyse la synchronisation entre le momentum du prix (MACD) et la pression du volume (OBV).
+// Il met en évidence les déséquilibres cachés du marché (ex. : prix fort sans volume, volume fort avant un rebond).
+// 
+// INTERPRÉTATION :
+// - Pressure > 0.5 : Domination acheteuse (MACD fort, OBV faible)
+// - Pressure < -0.5 : Domination vendeuse (MACD faible, OBV fort)
+// - Zone neutre (-0.2 à 0.2) : Équilibre entre acheteurs et vendeurs
+// - Alignement MACD/OBV : Tendance solide confirmée
+// - Divergence MACD/OBV : Affaiblissement ou préparation de retournement
